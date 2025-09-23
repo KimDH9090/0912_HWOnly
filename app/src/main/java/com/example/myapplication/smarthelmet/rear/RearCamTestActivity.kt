@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.lifecycleScope // ✅ 추가
+import androidx.lifecycle.lifecycleScope // lifecycleScope 사용
 import com.example.myapplication.R
 import com.example.myapplication.smarthelmet.MjpegReader
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +51,7 @@ class RearCamTestActivity : ComponentActivity() {
     }
 
     private fun startStreaming(imageView: ImageView, ip: String) {
-        val url = "http://$ip:5000/rear" // dev=2 별칭
+        val url = "http://$ip:5000/rear"
         var lastDetMs = 0L
         reader?.stop()
         reader = MjpegReader(
@@ -62,7 +62,7 @@ class RearCamTestActivity : ComponentActivity() {
             autoReconnect = true,
             onFrame = { bmp ->
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastDetMs < 150) return@MjpegReader // 약 6~7 FPS로 추론 제한
+                if (now - lastDetMs < 150) return@MjpegReader // 약 6~7 FPS 추론
                 lastDetMs = now
                 val det = detector ?: return@MjpegReader
                 lifecycleScope.launch(Dispatchers.Default) {
@@ -85,12 +85,25 @@ class RearCamTestActivity : ComponentActivity() {
     }
 }
 
-/** 간단 상태 보관용 (미니 프로젝트용) */
+/** 간단 상태 보관용 */
 private object OverlayState {
     var boxes by mutableStateOf<List<Det>>(emptyList())
     var srcSize by mutableStateOf(Size(0, 0))
     var status by mutableStateOf("연결 대기…")
 }
+
+/** EN→KO 라벨 매핑 */
+private fun koLabel(en: String): String = when (en.lowercase()) {
+    "person" -> "사람"
+    "bicycle" -> "자전거"
+    "car" -> "자동차"
+    "motorcycle" -> "오토바이"
+    "bus" -> "버스"
+    "truck" -> "트럭"
+    else -> en
+}
+
+private const val ANNOUNCE_COOLDOWN_MS = 5_000L // 라벨별 5초 쿨다운
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,9 +113,13 @@ private fun RearScreen(
     onTeardown: () -> Unit
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val activity = LocalContext.current as? Activity // ✅ Composable에서 미리 참조
+    val activity = LocalContext.current as? Activity
     var ip by remember { mutableStateOf(getIp()) }
     var preview by remember { mutableStateOf<ImageView?>(null) }
+
+    // Snackbar 상태/쿨다운 관리
+    val snackbarHostState = remember { SnackbarHostState() }
+    val lastShownAt = remember { mutableStateMapOf<String, Long>() }
 
     // 라이프사이클에 맞춰 시작/정지
     DisposableEffect(Unit) {
@@ -117,16 +134,31 @@ private fun RearScreen(
         onDispose { lifecycle.removeObserver(obs); onTeardown() }
     }
 
+    // 🔔 새 라벨 등장 시 스낵바 알림
+    val boxes = OverlayState.boxes
+    LaunchedEffect(boxes) {
+        if (boxes.isEmpty()) return@LaunchedEffect
+        val now = SystemClock.elapsedRealtime()
+        val labels = boxes.map { it.label }.toSet()
+        for (label in labels) {
+            val last = lastShownAt[label] ?: 0L
+            if (now - last >= ANNOUNCE_COOLDOWN_MS) {
+                val msg = "후방에서 \"${koLabel(label)}\" 감지"
+                snackbarHostState.showSnackbar(message = msg)
+                lastShownAt[label] = now
+            }
+        }
+        // 오래된 라벨 흔적 정리(선택)
+        lastShownAt.keys.retainAll(labels)
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("후방 객체 검출") },
                 navigationIcon = {
-                    IconButton(onClick = { activity?.finish() }) { // ✅ onClick 안에서는 변수만 사용
-                        Icon(
-                            painter = painterResource(R.drawable.ic_home_24),
-                            contentDescription = "back"
-                        )
+                    IconButton(onClick = { activity?.finish() }) {
+                        Icon(painterResource(R.drawable.ic_home_24), contentDescription = "back")
                     }
                 },
                 actions = {
@@ -136,10 +168,11 @@ private fun RearScreen(
                     }) { Text("재연결") }
                 }
             )
-        }
+        },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) } // ⬅️ 스낵바 표시
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
-            // 1) MJPEG 프리뷰 (ImageView에 MjpegReader가 그림)
+            // 1) MJPEG 프리뷰
             AndroidView(
                 factory = { ctx ->
                     ImageView(ctx).apply {
@@ -151,8 +184,7 @@ private fun RearScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // 2) 검출 박스 오버레이 (소스 비율 유지하여 좌표 변환)
-            val boxes = OverlayState.boxes
+            // 2) 박스 오버레이
             val srcSize = OverlayState.srcSize
             Canvas(modifier = Modifier.fillMaxSize()) {
                 if (srcSize.width > 0 && srcSize.height > 0 && boxes.isNotEmpty()) {
@@ -176,13 +208,13 @@ private fun RearScreen(
                             topLeft = Offset(x0, y0),
                             size = androidx.compose.ui.geometry.Size(x1 - x0, y1 - y0),
                             style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f),
-                            color = androidx.compose.ui.graphics.Color(0xFFFFEB3B) // 노랑
+                            color = androidx.compose.ui.graphics.Color(0xFFFFEB3B)
                         )
                     }
                 }
             }
 
-            // 3) 상태 표시
+            // 3) 상태 텍스트
             Text(
                 text = OverlayState.status,
                 modifier = Modifier
