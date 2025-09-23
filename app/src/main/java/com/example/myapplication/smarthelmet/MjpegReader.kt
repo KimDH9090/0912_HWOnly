@@ -1,3 +1,4 @@
+// app/src/main/java/com/example/myapplication/smarthelmet/MjpegReader.kt
 package com.example.myapplication.smarthelmet
 
 import android.graphics.Bitmap
@@ -9,6 +10,7 @@ import kotlinx.coroutines.isActive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.BufferedSource
+import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
@@ -19,6 +21,9 @@ class MjpegReader(
     private val scope: CoroutineScope = MainScope(),
     private val fpsCap: Int = 30,
     private val autoReconnect: Boolean = true,
+    // ✅ 영상처리/상태 전달을 위한 선택적 콜백
+    private val onFrame: ((Bitmap) -> Unit)? = null,
+    private val onStatus: ((String) -> Unit)? = null,
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)     // 연결 타임아웃(권장)
@@ -87,35 +92,40 @@ class MjpegReader(
 
         while (currentCoroutineContext().isActive) {
             val headers = readHeaders(source) ?: break
-            val contentType = headers["content-type"] ?: ""
+            val contentType = (headers["content-type"] ?: "").lowercase()
             val contentLength = headers["content-length"]?.toIntOrNull()
 
             if (!contentType.startsWith("image/jpeg")) {
                 if (!skipUntilBoundaryLine(source, dashBoundary, finalBoundary)) break
                 continue
             }
-            if (contentLength == null || contentLength <= 0) {
-                // 우리 서버는 Content-Length 제공 → 정상 경로 아님
-                throw IllegalStateException("Content-Length 없음")
+
+            // --- JPEG 본문 읽기 ---
+            val jpegBytes: ByteArray = when {
+                contentLength != null && contentLength > 0 -> {
+                    // 일반 경로: Content-Length 신뢰
+                    source.readByteArray(contentLength.toLong())
+                }
+                else -> {
+                    // ✅ Fallback: Content-Length가 없을 때는 EOI(0xFFD9)까지 수신
+                    readJpegUntilEoi(source)
+                }
             }
 
-            // 본문 읽기
-            val jpegBytes = source.readByteArray(contentLength.toLong())
-
-            // FPS 제한: 나노초→밀리초 반올림(올림)하여 delay(ms) 한 번만 사용
+            // FPS 제한: 나노초→밀리초 올림하여 delay
             val now = System.nanoTime()
             val minDeltaNs = if (fpsCap > 0) 1_000_000_000L / fpsCap else 0L
             val waitNs = max(0L, minDeltaNs - (now - lastFrameTimeNs))
             if (waitNs > 0) {
-                val delayMs = (waitNs + 999_999L) / 1_000_000L  // 올림(round up)
+                val delayMs = (waitNs + 999_999L) / 1_000_000L
                 delay(delayMs)
             }
             lastFrameTimeNs = System.nanoTime()
 
-            // 디코드 & 표시
+            // 디코드 & 표시/콜백
             BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)?.let { postFrame(it) }
 
-            // JPEG 뒤 CRLF(\r\n) 선택 소비(있을 수도 없을 수도)
+            // JPEG 뒤 CRLF(\r\n) 0~1회 소비(있을 수도 없을 수도)
             consumeOptionalCrlf(source)
 
             // 다음 boundary 라인 처리
@@ -175,13 +185,36 @@ class MjpegReader(
         }
     }
 
+    /** ✅ Fallback: Content-Length 없이도 EOI(0xFFD9)까지 JPEG 바디 수신 */
+    private fun readJpegUntilEoi(source: BufferedSource, maxBytes: Int = 3_000_000): ByteArray {
+        val out = ByteArrayOutputStream(200_000)
+        var prev = -1
+        var count = 0
+        while (true) {
+            if (source.exhausted()) throw EOFException("stream ended before EOI")
+            source.request(1)
+            val b = source.readByte().toInt() and 0xFF
+            out.write(b)
+            count++
+            if (prev == 0xFF && b == 0xD9) break // JPEG EOI
+            if (count > maxBytes) throw IllegalStateException("JPEG too large without EOI")
+            prev = b
+        }
+        return out.toByteArray()
+    }
+
     private fun postFrame(bmp: Bitmap) {
+        // 화면 표시
         target.post { target.setImageBitmap(bmp) }
+        // 선택적 콜백(영상처리 등)
+        onFrame?.invoke(bmp)
         postStatus("재생 중…")
     }
 
     private fun postStatus(text: String) {
+        // 상태 TextView가 있을 때만 갱신 (없으면 무시)
         val tv = (target.rootView.findViewById<android.widget.TextView>(com.example.myapplication.R.id.tvStatus))
         tv?.post { tv.text = text }
+        onStatus?.invoke(text)
     }
 }

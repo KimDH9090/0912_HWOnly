@@ -47,6 +47,12 @@
             android:exported="false"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize"/>
 
+        <!-- 후방 객체 검출(Compose + TFLite) -->
+        <activity
+            android:name="com.example.myapplication.smarthelmet.rear.RearCamTestActivity"
+            android:exported="false"
+            android:label="후방 객체 검출" />
+
         <!-- 런처 액티비티 -->
         <activity
             android:name=".MainActivity"

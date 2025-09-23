@@ -6,7 +6,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <!-- 상단 앱바: 좌측 홈, 우측 옵션 -->
+    <!-- 상단 앱바: 좌측 홈, 우측 옵션 (기존 그대로) -->
     <com.google.android.material.appbar.MaterialToolbar
         android:id="@+id/toolbar"
         style="@style/Widget.Material3.Toolbar"
@@ -18,17 +18,33 @@
         app:title="스트리밍"
         app:menu="@menu/menu_stream" />
 
-    <!-- 영상 -->
-    <ImageView
-        android:id="@+id/ivStream"
+    <!-- ▼▼▼ 변경: ImageView를 FrameLayout로 감싸고 OverlayView를 위에 포개 배치 ▼▼▼ -->
+    <FrameLayout
+        android:id="@+id/stream_container"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:background="#000"
-        android:adjustViewBounds="true"
-        android:scaleType="fitCenter"/>
+        android:layout_weight="1">
 
-    <!-- 상태 -->
+        <!-- 영상 -->
+        <ImageView
+            android:id="@+id/ivStream"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#000"
+            android:adjustViewBounds="true"
+            android:scaleType="fitCenter"
+            android:contentDescription="@string/app_name" />
+
+        <!-- 오버레이: 커스텀 뷰 (영상 위에 겹쳐 그림) -->
+        <com.example.myapplication.smarthelmet.ui.OverlayView
+            android:id="@+id/overlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+    </FrameLayout>
+    <!-- ▲▲▲ 여기까지가 변경 블록 ▲▲▲ -->
+
+    <!-- 상태 (기존 그대로) -->
     <TextView
         android:id="@+id/tvStatus"
         android:layout_width="match_parent"
