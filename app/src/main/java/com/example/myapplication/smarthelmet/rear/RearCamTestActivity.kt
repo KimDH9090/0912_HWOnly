@@ -1,7 +1,5 @@
-// app/src/main/java/com/example/myapplication/smarthelmet/rear/RearCamTestActivity.kt
 package com.example.myapplication.smarthelmet.rear
 
-import android.app.Activity
 import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.SystemClock
@@ -9,19 +7,19 @@ import android.util.Size
 import android.widget.ImageView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.lifecycleScope // lifecycleScope 사용
+import androidx.lifecycle.lifecycleScope
 import com.example.myapplication.R
 import com.example.myapplication.smarthelmet.MjpegReader
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +60,7 @@ class RearCamTestActivity : ComponentActivity() {
             autoReconnect = true,
             onFrame = { bmp ->
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastDetMs < 150) return@MjpegReader // 약 6~7 FPS 추론
+                if (now - lastDetMs < 150) return@MjpegReader
                 lastDetMs = now
                 val det = detector ?: return@MjpegReader
                 lifecycleScope.launch(Dispatchers.Default) {
@@ -85,14 +83,12 @@ class RearCamTestActivity : ComponentActivity() {
     }
 }
 
-/** 간단 상태 보관용 */
 private object OverlayState {
     var boxes by mutableStateOf<List<Det>>(emptyList())
     var srcSize by mutableStateOf(Size(0, 0))
     var status by mutableStateOf("연결 대기…")
 }
 
-/** EN→KO 라벨 매핑 */
 private fun koLabel(en: String): String = when (en.lowercase()) {
     "person" -> "사람"
     "bicycle" -> "자전거"
@@ -103,7 +99,7 @@ private fun koLabel(en: String): String = when (en.lowercase()) {
     else -> en
 }
 
-private const val ANNOUNCE_COOLDOWN_MS = 5_000L // 라벨별 5초 쿨다운
+private const val ANNOUNCE_COOLDOWN_MS = 5_000L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,15 +109,13 @@ private fun RearScreen(
     onTeardown: () -> Unit
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val activity = LocalContext.current as? Activity
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     var ip by remember { mutableStateOf(getIp()) }
     var preview by remember { mutableStateOf<ImageView?>(null) }
 
-    // Snackbar 상태/쿨다운 관리
     val snackbarHostState = remember { SnackbarHostState() }
     val lastShownAt = remember { mutableStateMapOf<String, Long>() }
 
-    // 라이프사이클에 맞춰 시작/정지
     DisposableEffect(Unit) {
         val obs = LifecycleEventObserver { _, e ->
             when (e) {
@@ -134,7 +128,6 @@ private fun RearScreen(
         onDispose { lifecycle.removeObserver(obs); onTeardown() }
     }
 
-    // 🔔 새 라벨 등장 시 스낵바 알림
     val boxes = OverlayState.boxes
     LaunchedEffect(boxes) {
         if (boxes.isEmpty()) return@LaunchedEffect
@@ -143,12 +136,10 @@ private fun RearScreen(
         for (label in labels) {
             val last = lastShownAt[label] ?: 0L
             if (now - last >= ANNOUNCE_COOLDOWN_MS) {
-                val msg = "후방에서 \"${koLabel(label)}\" 감지"
-                snackbarHostState.showSnackbar(message = msg)
+                snackbarHostState.showSnackbar("후방에서 \"${koLabel(label)}\" 감지")
                 lastShownAt[label] = now
             }
         }
-        // 오래된 라벨 흔적 정리(선택)
         lastShownAt.keys.retainAll(labels)
     }
 
@@ -157,7 +148,7 @@ private fun RearScreen(
             TopAppBar(
                 title = { Text("후방 객체 검출") },
                 navigationIcon = {
-                    IconButton(onClick = { activity?.finish() }) {
+                    IconButton(onClick = { backDispatcher?.onBackPressed() }) {
                         Icon(painterResource(R.drawable.ic_home_24), contentDescription = "back")
                     }
                 },
@@ -169,10 +160,9 @@ private fun RearScreen(
                 }
             )
         },
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) } // ⬅️ 스낵바 표시
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
-            // 1) MJPEG 프리뷰
             AndroidView(
                 factory = { ctx ->
                     ImageView(ctx).apply {
@@ -184,7 +174,6 @@ private fun RearScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // 2) 박스 오버레이
             val srcSize = OverlayState.srcSize
             Canvas(modifier = Modifier.fillMaxSize()) {
                 if (srcSize.width > 0 && srcSize.height > 0 && boxes.isNotEmpty()) {
@@ -214,7 +203,6 @@ private fun RearScreen(
                 }
             }
 
-            // 3) 상태 텍스트
             Text(
                 text = OverlayState.status,
                 modifier = Modifier
